@@ -63,6 +63,12 @@ fn moves_everything_to_its_place_and_back() {
     let roots = [src.clone()];
     let report = dedupe::scan(&roots, false, &|_| {});
     assert!(organize::plan(&report, &roots, &src.join("Organized"), &[], Options::default()).is_err());
+    #[cfg(unix)]
+    {
+        // The same forbidden place reached through a link.
+        std::os::unix::fs::symlink(&src, base.join("alias")).unwrap();
+        assert!(organize::plan(&report, &roots, &base.join("alias/Organized"), &[], Options::default()).is_err());
+    }
     let plan = organize::plan(&report, &roots, &dest, &[], Options::default()).unwrap();
 
     assert_eq!(snapshot(&src), before, "planning must not touch anything");

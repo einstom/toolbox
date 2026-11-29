@@ -193,7 +193,14 @@ impl Names {
 }
 
 fn real(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    // The path may not exist yet: resolve the part that does, so a link or a different
+    // spelling of the same folder (`/tmp`, `\\?\C:\`) cannot hide where it really is.
+    for ancestor in path.ancestors() {
+        if let Ok(base) = fs::canonicalize(ancestor) {
+            return base.join(path.strip_prefix(ancestor).unwrap_or(Path::new("")));
+        }
+    }
+    path.to_path_buf()
 }
 
 /// The choices a user makes about a plan.
