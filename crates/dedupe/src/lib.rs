@@ -140,6 +140,23 @@ fn hidden_and_cloud_only(_: &fs::Metadata) -> (bool, bool) {
     (false, false)
 }
 
+/// Identifies the one copy on disk that a hard-linked file shares with its other names.
+#[cfg(unix)]
+fn link_id(_: &Path, md: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    (md.nlink() > 1).then(|| (md.dev(), md.ino()))
+}
+#[cfg(windows)]
+fn link_id(path: &Path, _: &fs::Metadata) -> Option<(u64, u64)> {
+    let handle = winapi_util::Handle::from_path_any(path).ok()?;
+    let info = winapi_util::file::information(&handle).ok()?;
+    (info.number_of_links() > 1).then(|| (info.volume_serial_number(), info.file_index()))
+}
+#[cfg(not(any(unix, windows)))]
+fn link_id(_: &Path, _: &fs::Metadata) -> Option<(u64, u64)> {
+    None
+}
+
 fn is_photos_library(path: &Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
     matches!(ext.as_deref(), Some("photoslibrary" | "photolibrary"))
@@ -174,9 +191,7 @@ fn collect(
 ) -> Vec<Entry> {
     let mut entries = Vec::new();
     let skipped_dirs = std::cell::RefCell::new(Vec::new());
-    // Hard links are only recognised on Unix.
-    #[cfg(unix)]
-    let mut seen_inodes = HashSet::new();
+    let mut seen_links = HashSet::new();
     let mut seen_paths = HashSet::new();
 
     for root in roots {
@@ -244,13 +259,9 @@ fn collect(
                 continue;
             }
             // Hard links share one copy on disk, so deleting one frees nothing.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if md.nlink() > 1 && !seen_inodes.insert((md.dev(), md.ino())) {
-                    opaque.push(entry.into_path());
-                    continue;
-                }
+            if link_id(entry.path(), &md).is_some_and(|id| !seen_links.insert(id)) {
+                opaque.push(entry.into_path());
+                continue;
             }
             // Overlapping roots must not report a file as a duplicate of itself.
             if !seen_paths.insert(entry.path().to_path_buf()) {
