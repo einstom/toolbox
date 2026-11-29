@@ -262,3 +262,24 @@ fn duplicates_only_leaves_everything_else_in_place() {
     organize::undo(&applied.journal, &|_| {}).unwrap();
     assert_eq!(snapshot(&src), before);
 }
+
+#[test]
+fn keeps_the_copy_in_a_cloud_folder() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("organize_cloud");
+    let _ = fs::remove_dir_all(&base);
+    let (home, drive, dest) = (base.join("home"), base.join("onedrive"), base.join("out"));
+    // By name alone the short local paths would be kept.
+    write(&home, "Google Drive/Jobot/Video/Week2/a.bin", b"video");
+    write(&home, "Jobot/Week2/a.bin", b"video");
+    write(&home, "r.pdf", b"report");
+    write(&drive, "r.pdf", b"report");
+
+    let roots = [home.clone(), drive.clone()];
+    let report = dedupe::scan(&roots, false, &|_| {});
+    let asked = Options { duplicates_only: true, ..Options::default() };
+    let plan = organize::plan(&report, &roots, &dest, &[], asked).unwrap();
+
+    let mut moved: Vec<_> = plan.moves.iter().map(|m| m.from.clone()).collect();
+    moved.sort();
+    assert_eq!(moved, [home.join("Jobot"), home.join("r.pdf")]);
+}

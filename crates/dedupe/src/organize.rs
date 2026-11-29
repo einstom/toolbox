@@ -79,6 +79,17 @@ pub enum Dates {
     None,
 }
 
+/// Whether a path is in a folder a cloud service keeps in sync. Moving a file out of one
+/// deletes it from the cloud, so of two copies the one in such a folder stays.
+// Recognised by folder name only; a renamed sync folder is not noticed.
+fn in_cloud(path: &Path) -> bool {
+    path.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        matches!(name.as_str(), "google drive" | "my drive" | "icloud drive" | "mobile documents" | "cloudstorage")
+            || ["googledrive", "onedrive", "dropbox"].iter().any(|service| name.starts_with(service))
+    })
+}
+
 /// "report (1).pdf", "report copy.pdf": the name a system gives to a second copy.
 fn looks_like_copy(path: &Path) -> bool {
     let numbered = |name: &str| {
@@ -226,6 +237,8 @@ pub struct Options {
 /// App bundles and project folders directly in a scanned folder stay where they are, as
 /// do saved web pages.
 ///
+/// Of several copies, one in a cloud-synced folder (Google Drive, OneDrive, Dropbox,
+/// iCloud Drive) is the one that stays.
 /// Nothing inside an Apple Photos library ever moves; a copy there counts as one that stays.
 ///
 /// Similar-looking images are not duplicates: only those listed in `set_aside` go to the
@@ -295,7 +308,8 @@ pub fn plan(
     for group in &report.folder_groups {
         // A folder nested in another identical set may leave with its parent, so it is the
         // last choice for the copy that stays.
-        let keeper = group.folders.iter().min_by_key(|dir| (!locked(dir), nested(dir), rank(dir)));
+        let keeper =
+            group.folders.iter().min_by_key(|dir| (!locked(dir), !in_cloud(dir), nested(dir), rank(dir)));
         gone.extend(
             group.folders.iter().filter(|dir| Some(*dir) != keeper && !locked(dir)).map(PathBuf::as_path),
         );
@@ -327,9 +341,12 @@ pub fn plan(
             .map(PathBuf::as_path)
             .filter(|p| in_gone(&gone, p).is_none())
             .collect();
-        let keeper = match alive.iter().any(|p| fixed(p)) {
+        // A copy in a cloud folder is the one to keep, whatever its name.
+        let cloud: Vec<&Path> = alive.iter().copied().filter(|p| in_cloud(p)).collect();
+        let wanted = if cloud.is_empty() { &alive } else { &cloud };
+        let keeper = match wanted.iter().any(|p| fixed(p)) {
             true => None,
-            false => alive.iter().min_by_key(|p| rank(p)).copied(),
+            false => wanted.iter().min_by_key(|p| rank(p)).copied(),
         };
         parked_files.extend(alive.into_iter().filter(|p| Some(*p) != keeper && !fixed(p)));
     }
