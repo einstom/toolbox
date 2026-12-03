@@ -47,11 +47,14 @@ function Row({ label, tally, unit = "files" }: { label: string; tally: Tally; un
 export function Reorganize({
   skippedDirs,
   setAside,
+  skip,
   onMoved,
 }: {
   skippedDirs?: number;
   /** Similar images ticked to be set aside. */
   setAside: Set<string>;
+  /** One path from each set of duplicates the user unticked. */
+  skip: Set<string>;
   onMoved: () => void;
 }) {
   const [dest, setDest] = useState("");
@@ -72,8 +75,8 @@ export function Reorganize({
       }),
     [],
   );
-  // A plan belongs to one scan and one set of ticked images; a change to either makes it stale.
-  useEffect(() => setPlan(null), [skippedDirs, setAside]);
+  // A plan belongs to one scan and one selection; a change to either makes it stale.
+  useEffect(() => setPlan(null), [skippedDirs, setAside, skip]);
 
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
@@ -100,7 +103,7 @@ export function Reorganize({
   const preview = () =>
     run("Working out the plan…", async () => {
       setOutcome(null);
-      setPlan(await planMoves(dest, [...setAside], { dates, same_folder_duplicates: sameFolder, duplicates_only: duplicatesOnly }));
+      setPlan(await planMoves(dest, [...setAside], { dates, same_folder_duplicates: sameFolder, duplicates_only: duplicatesOnly, skip: [...skip] }));
     });
 
   const move = () =>

@@ -77,13 +77,13 @@ fn sets_aside_only_ticked_similar_images() {
     let report = dedupe::scan(&roots, true, &|_| {});
     assert_eq!(report.similar_groups.len(), 1);
 
-    let untouched = organize::plan(&report, &roots, &dest, &[], Options::default()).unwrap();
+    let untouched = organize::plan(&report, &roots, &dest, &[], &Options::default()).unwrap();
     assert!(untouched.moves.iter().all(|m| m.kind != Kind::SimilarImage));
     // Ticking every copy, or something the scan never saw, is refused.
-    assert!(organize::plan(&report, &roots, &dest, &[small.clone(), src.join("original.png")], Options::default()).is_err());
-    assert!(organize::plan(&report, &roots, &dest, &[src.join("album/notes.txt")], Options::default()).is_err());
+    assert!(organize::plan(&report, &roots, &dest, &[small.clone(), src.join("original.png")], &Options::default()).is_err());
+    assert!(organize::plan(&report, &roots, &dest, &[src.join("album/notes.txt")], &Options::default()).is_err());
 
-    let plan = organize::plan(&report, &roots, &dest, &[small.clone()], Options::default()).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[small.clone()], &Options::default()).unwrap();
     let applied = organize::apply(&plan, &|_| {}).unwrap();
     assert!(applied.errors.is_empty(), "{:?}", applied.errors);
     assert!(dest.join("_Duplicates/src/album/small.jpg").is_file());

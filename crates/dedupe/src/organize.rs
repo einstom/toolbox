@@ -215,9 +215,13 @@ fn real(path: &Path) -> PathBuf {
 }
 
 /// The choices a user makes about a plan.
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    /// Sets of duplicates the user wants left alone, each named by any one of its paths:
+    /// a folder of an identical set, a copy of a duplicate file, or an extracted zip.
+    /// Nothing in such a set is treated as a duplicate.
+    pub skip: Vec<PathBuf>,
     pub dates: Dates,
     /// Also park an extra copy that sits in the same folder as the copy that stays.
     pub same_folder_duplicates: bool,
@@ -248,7 +252,7 @@ pub fn plan(
     roots: &[PathBuf],
     dest: &Path,
     set_aside: &[PathBuf],
-    options: Options,
+    options: &Options,
 ) -> Result<Plan, String> {
     if !dest.is_absolute() {
         return Err("The destination must be a full path.".into());
@@ -304,8 +308,13 @@ pub fn plan(
     let listed: HashSet<&Path> =
         report.folder_groups.iter().flat_map(|g| &g.folders).map(PathBuf::as_path).collect();
     let nested = |dir: &Path| dir.ancestors().skip(1).any(|a| listed.contains(a));
+    let skip: HashSet<&Path> = options.skip.iter().map(PathBuf::as_path).collect();
+    let folder_groups: Vec<&crate::FolderGroup> =
+        report.folder_groups.iter().filter(|g| !g.folders.iter().any(|dir| skip.contains(dir.as_path()))).collect();
+    let file_groups: Vec<&crate::DupGroup> =
+        report.groups.iter().filter(|g| !g.paths.iter().any(|p| skip.contains(p.as_path()))).collect();
     let mut gone: HashSet<&Path> = HashSet::new();
-    for group in &report.folder_groups {
+    for group in &folder_groups {
         // A folder nested in another identical set may leave with its parent, so it is the
         // last choice for the copy that stays.
         let keeper =
@@ -334,7 +343,7 @@ pub fn plan(
     // a folder that one stays; otherwise the best-named loose copy does.
     let fixed = |path: &Path| locked(path) || pinned(path) || home(path).is_some();
     let mut parked_files: HashSet<&Path> = HashSet::new();
-    for group in &report.groups {
+    for group in &file_groups {
         let alive: Vec<&Path> = group
             .paths
             .iter()
@@ -353,7 +362,7 @@ pub fn plan(
     // Two copies side by side in one folder: the folder still has the file after one leaves.
     let mut pulled: HashSet<&Path> = HashSet::new();
     if options.same_folder_duplicates {
-        for group in &report.groups {
+        for group in &file_groups {
             let mut by_folder: BTreeMap<&Path, Vec<&Path>> = BTreeMap::new();
             for path in group.paths.iter().map(PathBuf::as_path) {
                 if in_gone(&gone, path).is_none() && home(path).is_some() && !pinned(path) && !locked(path) {
@@ -370,7 +379,7 @@ pub fn plan(
         .extracted_archives
         .iter()
         .map(|a| a.archive.as_path())
-        .filter(|zip| in_gone(&gone, zip).is_none() && !parked_files.contains(zip) && !fixed(zip))
+        .filter(|zip| !skip.contains(zip) && in_gone(&gone, zip).is_none() && !parked_files.contains(zip) && !fixed(zip))
         .collect();
 
     let quarantine = dest.join(QUARANTINE);
@@ -387,7 +396,7 @@ pub fn plan(
     let mut moves = Vec::new();
     let mut left_in_place = 0;
     let mut whole: BTreeMap<PathBuf, u64> = BTreeMap::new();
-    for group in &report.folder_groups {
+    for group in &folder_groups {
         for dir in group.folders.iter().filter(|dir| gone.contains(dir.as_path())) {
             moves.push(Move {
                 from: dir.clone(),

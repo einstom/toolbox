@@ -41,9 +41,9 @@ fn reads_a_photos_library_but_never_moves_it() {
     assert_eq!(report.groups[0].paths.len(), 4);
 
     let inside = library.join("originals/A/IMG.jpg");
-    assert!(organize::plan(&report, &roots, &dest, &[inside], Options::default()).is_err());
+    assert!(organize::plan(&report, &roots, &dest, &[inside], &Options::default()).is_err());
     let asked = Options { same_folder_duplicates: true, ..Options::default() };
-    let plan = organize::plan(&report, &roots, &dest, &[], asked).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &asked).unwrap();
     assert!(plan.moves.iter().all(|m| !m.from.starts_with(&library)), "{:?}", plan.moves);
     // The loose copy is parked because the library keeps one.
     let parked: Vec<_> = plan.moves.iter().filter(|m| m.kind == Kind::DuplicateFile).collect();

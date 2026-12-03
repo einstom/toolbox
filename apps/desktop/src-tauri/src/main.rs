@@ -74,7 +74,7 @@ async fn plan(
 ) -> Result<PlanView, String> {
     let scanned = session.scan.lock().unwrap().clone().ok_or("Scan your folders first.")?;
     let plan = tauri::async_runtime::spawn_blocking(move || {
-        organize::plan(&scanned.1, &scanned.0, &dest, &set_aside, options)
+        organize::plan(&scanned.1, &scanned.0, &dest, &set_aside, &options)
     })
     .await
     .map_err(|err| err.to_string())??;

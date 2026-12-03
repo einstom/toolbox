@@ -49,6 +49,10 @@ function byFolders(groups: DupGroup[]): FolderSet[] {
   return [...sets.values()].sort((a, b) => b.wasted - a.wasted);
 }
 
+const has = (path: string, query: string) => path.toLowerCase().includes(query);
+/** The path that names each set of duplicate files in a row to the planner. */
+const keysOf = (set: FolderSet) => set.groups.map((group) => group.paths[0]);
+
 /** Duplicate files inside a folder that is identical as a whole are shown once, as that folder. */
 function outsideIdenticalFolders(groups: DupGroup[], folderGroups: FolderGroup[]): DupGroup[] {
   const identical = new Set(folderGroups.flatMap((g) => g.folders));
@@ -95,7 +99,46 @@ function Paged<T>({ items, render }: { items: T[]; render: (item: T, index: numb
   );
 }
 
-function FolderSetRow({ set }: { set: FolderSet }) {
+/** A tick box beside a result: ticked means the reorganization handles it. */
+function Pick({
+  label,
+  checked,
+  partly = false,
+  onChange,
+  children,
+}: {
+  label: string;
+  checked: boolean;
+  /** Some, but not all, of what the box stands for is ticked. */
+  partly?: boolean;
+  onChange: (checked: boolean) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="pick">
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        ref={(box) => {
+          if (box) box.indeterminate = partly;
+        }}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      {children}
+    </div>
+  );
+}
+
+function FolderSetRow({
+  set,
+  skip,
+  onPick,
+}: {
+  set: FolderSet;
+  skip: Set<string>;
+  onPick: (keys: string[], picked: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   const oneFolder = set.folders.length === 1;
   return (
@@ -118,12 +161,19 @@ function FolderSetRow({ set }: { set: FolderSet }) {
           <Paged
             items={set.groups}
             render={(group) => (
-              <div key={group.hash} className="file-group">
-                <span className="muted">{bytes(group.size)} each</span>
-                {group.paths.map((path) => (
-                  <PathButton key={path} path={path} label={oneFolder ? nameOf(path) : path} />
-                ))}
-              </div>
+              <Pick
+                key={group.hash}
+                label={`Handle the copies of ${nameOf(group.paths[0])}`}
+                checked={!skip.has(group.paths[0])}
+                onChange={(picked) => onPick([group.paths[0]], picked)}
+              >
+                <div className="file-group">
+                  <span className="muted">{bytes(group.size)} each</span>
+                  {group.paths.map((path) => (
+                    <PathButton key={path} path={path} label={oneFolder ? nameOf(path) : path} />
+                  ))}
+                </div>
+              </Pick>
             )}
           />
         </div>
@@ -230,6 +280,9 @@ export function Duplicates() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("folders");
   const [setAside, setSetAside] = useState<Set<string>>(new Set());
+  // One path from each set of duplicates the user unticked; everything else is handled.
+  const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState("");
 
   useEffect(() => onProgress(setProgress), []);
   const folderSets = useMemo(
@@ -249,6 +302,8 @@ export function Duplicates() {
     setProgress(null);
     setError("");
     setSetAside(new Set());
+    setSkip(new Set());
+    setSearch("");
     try {
       setReport(await scan(folders, similar));
     } catch (err) {
@@ -257,6 +312,34 @@ export function Duplicates() {
       setScanning(false);
     }
   }
+
+  const query = search.trim().toLowerCase();
+  const shown = useMemo(
+    () => ({
+      folders: (report?.folder_groups ?? []).filter((g) => g.folders.some((dir) => has(dir, query))),
+      archives: (report?.extracted_archives ?? []).filter((a) =>
+        [a.archive, ...a.extracted_to].some((path) => has(path, query)),
+      ),
+      exact: folderSets.filter((set) => set.groups.some((g) => g.paths.some((path) => has(path, query)))),
+      similar: (report?.similar_groups ?? []).filter((g) => g.images.some((image) => has(image.path, query))),
+    }),
+    [report, folderSets, query],
+  );
+  // The keys of what the current tab shows; similar images are ticked one by one instead.
+  const keys =
+    tab === "folders"
+      ? shown.folders.map((g) => g.folders[0])
+      : tab === "archives"
+        ? shown.archives.map((a) => a.archive)
+        : tab === "exact"
+          ? shown.exact.flatMap(keysOf)
+          : [];
+  const picked = keys.filter((key) => !skip.has(key)).length;
+  const pick = (which: string[], on: boolean) => {
+    const next = new Set(skip);
+    for (const key of which) on ? next.delete(key) : next.add(key);
+    setSkip(next);
+  };
 
   const fraction = progress && progress.phase !== "listing" ? progress.done / Math.max(progress.total, 1) : undefined;
 
@@ -361,7 +444,7 @@ export function Duplicates() {
           </p>
         ))}
       {/* One instance in a fixed place, so its result stays on screen after the report is cleared. */}
-      {!scanning && <Reorganize skippedDirs={report?.skipped_dirs.length} setAside={setAside} onMoved={() => setReport(null)} />}
+      {!scanning && <Reorganize skippedDirs={report?.skipped_dirs.length} setAside={setAside} skip={skip} onMoved={() => setReport(null)} />}
       {report && !scanning && (
         <>
           <div className="tabs" role="tablist">
@@ -372,36 +455,96 @@ export function Duplicates() {
             ))}
           </div>
 
+          <div className="actions toolbar">
+            <input
+              type="search"
+              aria-label="Search the results by file or folder name"
+              placeholder="Search by file or folder name"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {tab !== "similar" && (
+              <>
+                <button onClick={() => pick(keys, true)} disabled={picked === keys.length}>
+                  Select all
+                </button>
+                <button onClick={() => pick(keys, false)} disabled={picked === 0}>
+                  Deselect all
+                </button>
+                <span className="muted" role="status">
+                  {count(picked)} of {count(keys.length)} selected{query && " in this search"}. Only ticked items go to
+                  _Duplicates.
+                </span>
+              </>
+            )}
+          </div>
+
           {tab === "folders" &&
-            (report.folder_groups.length === 0 ? (
-              <p className="muted">No identical folders found.</p>
+            (shown.folders.length === 0 ? (
+              <p className="muted">{query ? "Nothing matches your search." : "No identical folders found."}</p>
             ) : (
               <Paged
-                items={report.folder_groups}
-                render={(group) => <FolderGroupRow key={group.folders.join("\n")} group={group} />}
+                items={shown.folders}
+                render={(group) => (
+                  <Pick
+                    key={group.folders.join("\n")}
+                    label={`Handle the identical folders ${nameOf(group.folders[0])}`}
+                    checked={!skip.has(group.folders[0])}
+                    onChange={(on) => pick([group.folders[0]], on)}
+                  >
+                    <FolderGroupRow group={group} />
+                  </Pick>
+                )}
               />
             ))}
           {tab === "archives" &&
-            (report.extracted_archives.length === 0 ? (
-              <p className="muted">No zip archives that are already extracted.</p>
+            (shown.archives.length === 0 ? (
+              <p className="muted">
+                {query ? "Nothing matches your search." : "No zip archives that are already extracted."}
+              </p>
             ) : (
               <Paged
-                items={report.extracted_archives}
-                render={(archive) => <ArchiveRow key={archive.archive} archive={archive} />}
+                items={shown.archives}
+                render={(archive) => (
+                  <Pick
+                    key={archive.archive}
+                    label={`Handle the zip ${nameOf(archive.archive)}`}
+                    checked={!skip.has(archive.archive)}
+                    onChange={(on) => pick([archive.archive], on)}
+                  >
+                    <ArchiveRow archive={archive} />
+                  </Pick>
+                )}
               />
             ))}
           {tab === "exact" &&
-            (folderSets.length === 0 ? (
-              <p className="muted">No other duplicate files found.</p>
-            ) : (
-              <Paged items={folderSets} render={(set) => <FolderSetRow key={set.folders.join("\n")} set={set} />} />
-            ))}
-          {tab === "similar" &&
-            (report.similar_groups.length === 0 ? (
-              <p className="muted">No similar images found.</p>
+            (shown.exact.length === 0 ? (
+              <p className="muted">{query ? "Nothing matches your search." : "No other duplicate files found."}</p>
             ) : (
               <Paged
-                items={report.similar_groups}
+                items={shown.exact}
+                render={(set) => {
+                  const on = keysOf(set).filter((key) => !skip.has(key)).length;
+                  return (
+                    <Pick
+                      key={set.folders.join("\n")}
+                      label={`Handle the duplicate files in ${set.folders.join(" and ")}`}
+                      checked={on === set.groups.length}
+                      partly={on > 0 && on < set.groups.length}
+                      onChange={(picked) => pick(keysOf(set), picked)}
+                    >
+                      <FolderSetRow set={set} skip={skip} onPick={pick} />
+                    </Pick>
+                  );
+                }}
+              />
+            ))}
+          {tab === "similar" &&
+            (shown.similar.length === 0 ? (
+              <p className="muted">{query ? "Nothing matches your search." : "No similar images found."}</p>
+            ) : (
+              <Paged
+                items={shown.similar}
                 render={(group) => (
                   <SimilarRow
                     key={group.images[0].path}

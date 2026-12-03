@@ -89,6 +89,8 @@ export type PlanOptions = {
   same_folder_duplicates: boolean;
   /** Move only what goes to _Duplicates; everything else stays where it is. */
   duplicates_only: boolean;
+  /** One path from each set of duplicates the user unticked; those sets are left alone. */
+  skip: string[];
 };
 
 /** `setAside` lists the similar images the user ticked; nothing else similar is moved. */

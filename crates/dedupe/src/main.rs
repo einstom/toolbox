@@ -72,7 +72,7 @@ fn organize(args: &[String]) -> ExitCode {
     }
 
     let report = dedupe::scan(&roots, false, &|_| {});
-    let plan = match dedupe::organize::plan(&report, &roots, &dest, &[], options) {
+    let plan = match dedupe::organize::plan(&report, &roots, &dest, &[], &options) {
         Ok(plan) => plan,
         Err(err) => {
             eprintln!("{err}");

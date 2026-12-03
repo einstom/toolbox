@@ -62,14 +62,14 @@ fn moves_everything_to_its_place_and_back() {
 
     let roots = [src.clone()];
     let report = dedupe::scan(&roots, false, &|_| {});
-    assert!(organize::plan(&report, &roots, &src.join("Organized"), &[], Options::default()).is_err());
+    assert!(organize::plan(&report, &roots, &src.join("Organized"), &[], &Options::default()).is_err());
     #[cfg(unix)]
     {
         // The same forbidden place reached through a link.
         std::os::unix::fs::symlink(&src, base.join("alias")).unwrap();
-        assert!(organize::plan(&report, &roots, &base.join("alias/Organized"), &[], Options::default()).is_err());
+        assert!(organize::plan(&report, &roots, &base.join("alias/Organized"), &[], &Options::default()).is_err());
     }
-    let plan = organize::plan(&report, &roots, &dest, &[], Options::default()).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &Options::default()).unwrap();
 
     assert_eq!(snapshot(&src), before, "planning must not touch anything");
     let summary = plan.summary();
@@ -145,7 +145,7 @@ fn never_overwrites_and_skips_changed_files() {
 
     let roots = [src.clone()];
     let report = dedupe::scan(&roots, false, &|_| {});
-    let plan = organize::plan(&report, &roots, &dest, &[], Options::default()).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &Options::default()).unwrap();
     // After planning: one file is edited and something appears where another should go.
     fs::write(src.join("b.txt"), b"edited after the scan").unwrap();
     write(&dest, "Documents/2024/05/c.txt", b"appeared later");
@@ -182,7 +182,7 @@ fn splits_by_date_only_as_far_as_asked() {
         (Dates::Year, "Documents/2024/doc.pdf"),
         (Dates::None, "Documents/doc.pdf"),
     ] {
-        let plan = organize::plan(&report, &roots, &dest, &[], Options { dates, ..Options::default() }).unwrap();
+        let plan = organize::plan(&report, &roots, &dest, &[], &Options { dates, ..Options::default() }).unwrap();
         assert_eq!(plan.moves.len(), 1);
         assert_eq!(plan.moves[0].to, dest.join(to));
     }
@@ -204,11 +204,11 @@ fn parks_a_copy_beside_its_twin_only_when_asked() {
     let roots = [src.clone()];
     let report = dedupe::scan(&roots, false, &|_| {});
 
-    let plan = organize::plan(&report, &roots, &dest, &[], Options::default()).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &Options::default()).unwrap();
     assert!(plan.moves.iter().all(|m| m.kind == Kind::Folder), "{:?}", plan.moves);
 
     let asked = Options { same_folder_duplicates: true, ..Options::default() };
-    let plan = organize::plan(&report, &roots, &dest, &[], asked).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &asked).unwrap();
     assert_eq!(plan.summary().duplicate_files, Tally { items: 1, bytes: 4 });
     assert_eq!(plan.summary().folders, Tally { items: 2, bytes: 15 });
     let applied = organize::apply(&plan, &|_| {}).unwrap();
@@ -250,7 +250,7 @@ fn duplicates_only_leaves_everything_else_in_place() {
     let report = dedupe::scan(&roots, false, &|_| {});
 
     let asked = Options { duplicates_only: true, same_folder_duplicates: true, ..Options::default() };
-    let plan = organize::plan(&report, &roots, &dest, &[], asked).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &asked).unwrap();
     let applied = organize::apply(&plan, &|_| {}).unwrap();
     assert_eq!(applied.errors, [] as [String; 0]);
 
@@ -277,9 +277,48 @@ fn keeps_the_copy_in_a_cloud_folder() {
     let roots = [home.clone(), drive.clone()];
     let report = dedupe::scan(&roots, false, &|_| {});
     let asked = Options { duplicates_only: true, ..Options::default() };
-    let plan = organize::plan(&report, &roots, &dest, &[], asked).unwrap();
+    let plan = organize::plan(&report, &roots, &dest, &[], &asked).unwrap();
 
     let mut moved: Vec<_> = plan.moves.iter().map(|m| m.from.clone()).collect();
     moved.sort();
     assert_eq!(moved, [home.join("Jobot"), home.join("r.pdf")]);
+}
+
+#[test]
+fn leaves_alone_the_sets_the_user_unticked() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("organize_skip");
+    let _ = fs::remove_dir_all(&base);
+    let (src, dest) = (base.join("src"), base.join("out"));
+    for copy in ["A", "B"] {
+        write(&src, &format!("{copy}/x.bin"), b"xxxx");
+    }
+    for copy in ["C", "D"] {
+        write(&src, &format!("{copy}/y.bin"), b"yyyyy");
+    }
+    write(&src, "a.pdf", b"same");
+    write(&src, "a (1).pdf", b"same");
+    write(&src, "b.pdf", b"other");
+    write(&src, "b (1).pdf", b"other");
+    write(&src, "pack/a.txt", b"alpha");
+    let mut zip = zip::ZipWriter::new(fs::File::create(src.join("pack.zip")).unwrap());
+    zip.start_file("pack/a.txt", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"alpha").unwrap();
+    zip.finish().unwrap();
+
+    let roots = [src.clone()];
+    let report = dedupe::scan(&roots, false, &|_| {});
+    let froms = |skip: Vec<std::path::PathBuf>| {
+        let asked = Options { duplicates_only: true, skip, ..Options::default() };
+        let plan = organize::plan(&report, &roots, &dest, &[], &asked).unwrap();
+        let mut froms: Vec<_> = plan.moves.iter().map(|m| m.from.clone()).collect();
+        froms.sort();
+        froms
+    };
+    let all = ["B", "D", "a (1).pdf", "b (1).pdf", "pack.zip"].map(|name| src.join(name));
+    assert_eq!(froms(vec![]), all);
+    // Any path of a set names it; the other sets are still handled.
+    assert_eq!(
+        froms(vec![src.join("A"), src.join("b (1).pdf"), src.join("pack.zip")]),
+        [src.join("D"), src.join("a (1).pdf")]
+    );
 }

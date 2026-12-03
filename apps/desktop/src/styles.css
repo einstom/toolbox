@@ -107,6 +107,13 @@ h2 { margin: 0 0 4px; font-size: 16px; }
 .outcome p { margin-bottom: 8px; }
 .outcome ul { margin: 0 0 10px; padding-left: 18px; overflow-wrap: anywhere; }
 
+.pick { display: flex; align-items: flex-start; gap: 10px; }
+.pick > input { margin-top: 13px; flex: none; }
+.pick > :last-child { flex: 1; min-width: 0; }
+.card-body .pick > input { margin-top: 12px; }
+.toolbar { margin-bottom: 14px; }
+.toolbar input[type="search"] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; flex: 1; min-width: 200px; max-width: 360px; }
+
 .similar-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .similar-actions .muted { margin-right: auto; }
 .similar figcaption label { display: flex; align-items: center; gap: 6px; }
